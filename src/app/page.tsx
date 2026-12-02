@@ -4,6 +4,12 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { RefreshCcw, ChevronRight } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
+import {
+  MAX_DISPLAY_NAME_LENGTH,
+  MAX_ROOM_ID_LENGTH,
+  normalizeRoomId,
+  sanitizeDisplayName,
+} from '@/lib/validation';
 
 export default function LandingPage() {
   const router = useRouter();
@@ -26,16 +32,13 @@ export default function LandingPage() {
 
   const handleEnterWorkspace = (e: React.FormEvent) => {
     e.preventDefault();
-    const finalRoomId = (activeTab === 'create' ? createRoomId : joinRoomId).trim().toUpperCase();
+    const finalRoomId = normalizeRoomId(activeTab === 'create' ? createRoomId : joinRoomId);
     if (!finalRoomId) return;
-    
-    // Only require name for "create" or if not already stored
-    if (activeTab === 'create' && !displayName.trim()) return;
 
-    if (displayName.trim()) {
-      localStorage.setItem('docsync_display_name', displayName);
-    }
+    const cleanName = sanitizeDisplayName(displayName);
+    if (!cleanName) return;
 
+    localStorage.setItem('docsync_display_name', cleanName);
     router.push(`/${finalRoomId}`);
   };
 
@@ -93,6 +96,7 @@ export default function LandingPage() {
                   <input 
                     type="text" 
                     value={displayName}
+                    maxLength={MAX_DISPLAY_NAME_LENGTH}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="Enter your name"
                     required
@@ -107,7 +111,8 @@ export default function LandingPage() {
                     <input 
                       type="text" 
                       value={createRoomId}
-                      onChange={(e) => setCreateRoomId(e.target.value.toUpperCase())}
+                      maxLength={MAX_ROOM_ID_LENGTH}
+                      onChange={(e) => setCreateRoomId(normalizeRoomId(e.target.value))}
                       placeholder="Custom room slug"
                       className="w-full bg-black/20 border border-white/5 rounded-xl px-5 py-3.5 text-white font-mono text-sm placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 transition-all"
                     />
@@ -127,25 +132,37 @@ export default function LandingPage() {
             )}
 
             {activeTab === 'join' && (
-              <div className="space-y-6 animate-in fade-in zoom-in-95 duration-500">
-                <div className="text-center p-6 bg-indigo-500/5 rounded-2xl border border-indigo-500/10 mb-2">
+              <div className="space-y-5 animate-in fade-in zoom-in-95 duration-500">
+                <div className="text-center p-4 bg-indigo-500/5 rounded-2xl border border-indigo-500/10">
                   <p className="text-xs text-indigo-400 font-bold uppercase tracking-widest mb-1">Collaboration Awaits</p>
-                  <p className="text-[10px] text-slate-500">Paste the Workspace ID provided by your team architect.</p>
+                  <p className="text-[11px] text-slate-400">Enter your name and the Workspace ID shared by your team.</p>
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 ml-1">Paste Vault ID</label>
+                  <label className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 ml-1">Your Name</label>
+                  <input
+                    type="text"
+                    value={displayName}
+                    maxLength={MAX_DISPLAY_NAME_LENGTH}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Enter your name"
+                    required
+                    className="w-full bg-black/20 border border-white/5 rounded-xl px-5 py-3.5 text-white placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 transition-all font-medium"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 ml-1">Workspace ID</label>
                   <input 
                     type="text" 
                     value={joinRoomId}
-                    onChange={(e) => setJoinRoomId(e.target.value.toUpperCase())}
+                    maxLength={MAX_ROOM_ID_LENGTH}
+                    onChange={(e) => setJoinRoomId(normalizeRoomId(e.target.value))}
                     placeholder="e.g. ALPHA"
                     required
                     className="w-full bg-black/20 border border-white/5 rounded-xl px-5 py-4 text-center text-white font-mono text-xl tracking-[0.2em] placeholder-slate-700/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 transition-all"
                   />
                 </div>
-
-
               </div>
             )}
 
@@ -162,10 +179,13 @@ export default function LandingPage() {
           </form>
 
           {/* Footer Info */}
-          <div className="mt-8 pt-8 border-t border-white/5 flex justify-between items-center px-2">
-            <span className="text-[10px] font-bold text-slate-600 uppercase tracking-widest">v2.11 Release</span>
-            <div className="flex gap-4">
-               <div className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></div>
+          <div className="mt-8 pt-6 border-t border-white/5 flex flex-wrap justify-between items-center gap-2 px-1">
+            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">
+              CRDT Sync • Live Cursors • Voice &amp; Chat
+            </span>
+            <div className="flex items-center gap-1.5">
+              <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></div>
+              <span className="text-[10px] font-mono text-slate-500">Ready</span>
             </div>
           </div>
         </div>

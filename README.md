@@ -144,19 +144,29 @@ sequenceDiagram
 
 ```
 Real-Time-Collaboration/
+├── server.js                  # Unified Next.js + Yjs WebSocket server (/ws)
+├── ws-server.js               # Standalone Yjs WebSocket signal server
+├── render.yaml                # Render single-service deployment blueprint
 ├── src/
 │   ├── app/
 │   │   ├── layout.tsx         # Root HTML structure & font definitions
 │   │   ├── globals.css        # Core design tokens, dark mesh, glassmorphism
 │   │   ├── page.tsx           # Workspace Landing Page (Create / Join Room)
+│   │   ├── api/health/route.ts# Health check endpoint
 │   │   └── [roomId]/
 │   │       └── page.tsx       # Dynamic Room Route & Identity Prompt Modal
-│   └── components/
-│       ├── Editor.tsx         # Core Editor Component (Monaco + Yjs + Chat + Awareness)
-│       ├── Editor.meet.tsx    # Video & audio meeting experimental variant
-│       └── Editor.split.tsx   # Split view experimental variant
-├── package.json               # Dependencies & scripts
-└── next.config.ts             # Next.js configuration
+│   ├── components/
+│   │   ├── Editor.tsx         # Core Collaborative Editor Workspace
+│   │   ├── CollabSidebar.tsx  # Real-time Chat & Collaborator Roster
+│   │   ├── ConsoleDrawer.tsx  # Output Console & Sandboxed HTML Preview
+│   │   └── VoiceVideoOverlay.tsx # WebRTC Voice/Video Call Controls & Tiles
+│   └── lib/
+│       ├── monaco-yjs-binding.ts # LF-enforced self-healing Yjs-Monaco binding
+│       ├── code-runner.ts     # Sandboxed Web Worker JS/TS evaluator
+│       ├── collab-config.ts   # WebSocket endpoint resolver (local/cloud)
+│       ├── validation.ts      # Input & CSS/room sanitization helpers
+│       └── clipboard.ts       # HTTPS + HTTP LAN clipboard copy helper
+└── package.json               # Dependencies & scripts
 ```
 
 ---
@@ -176,30 +186,41 @@ cd Real-Time-Collaboration
 npm install
 ```
 
-### 2. Start the Local WebSocket Server (Optional for local offline test)
-
-To run a dedicated WebSocket server locally on port `1234`:
-
-```bash
-npx y-websocket
-# Runs on ws://localhost:1234
-```
-
-> **Note**: If `ws://localhost:1234` is not running, the application automatically falls back to public WebSocket relays (`wss://demos.yjs.dev`).
-
-### 3. Launch Development Server
+### 2. Launch Unified Development Server (Local & LAN)
 
 ```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) in your browser to start collaborating!
+This starts a single unified server (`server.js`) hosting both the Next.js app and the Yjs WebSocket relay (`/ws`) on port `3000`:
+- Local browser: `http://localhost:3000`
+- Other devices on the same Wi-Fi/LAN: `http://<your-lan-ip>:3000` (printed in the terminal on startup)
 
 ---
 
-## 🧪 Build & Production Deployment
+## 🌐 Free Cloud Deployment (GitHub → Render / Vercel / Netlify)
 
-To create a production build:
+Serverless platforms like **Vercel** and **Netlify** cannot host persistent WebSocket servers directly inside Next.js API routes. DocSync PRO supports two production deployment models:
+
+### Option A: Single-Service Free Hosting on Render (Recommended)
+1. Push this repo to GitHub.
+2. Create a new **Blueprint** or **Web Service** on [Render](https://render.com) connected to your GitHub repo (`render.yaml` is already included):
+   - **Build Command**: `npm install && npm run build`
+   - **Start Command**: `npm start`
+   - **Health Check Path**: `/ws-health`
+3. Render automatically serves both the Next.js app (`https://your-app.onrender.com`) and the WebSocket sync relay (`wss://your-app.onrender.com/ws`) over HTTPS/WSS on a single port.
+
+### Option B: Vercel or Netlify Frontend + Render WebSocket Server
+1. Deploy the standalone WebSocket relay (`ws-server.js`) on **Render** as a free Node Web Service:
+   - **Build Command**: `npm install`
+   - **Start Command**: `npm run signal-server`
+2. Deploy the Next.js frontend on **Vercel** or **Netlify** from GitHub and add one environment variable:
+   - `NEXT_PUBLIC_WS_URL=wss://<your-render-ws-service>.onrender.com`
+3. Redeploy Vercel/Netlify so clients connect securely over `wss://` across all devices worldwide.
+
+---
+
+## 🧪 Local Production Build
 
 ```bash
 npm run build
