@@ -78,11 +78,13 @@
   }
 
   .paper-effect {
-    @apply shadow-[0_20px_50px_rgba(0, 0, 0, 0.3)] border border-white/5 transition-all duration-500;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
+    @apply border border-white/5 transition-all duration-500;
   }
 
   .light-theme .paper-effect {
-    @apply shadow-[0_10px_40px_rgba(0, 0, 0, 0.05)] border-slate-200;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.05);
+    @apply border-slate-200;
   }
 
   .glass-toolbar {
