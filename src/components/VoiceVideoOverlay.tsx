@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Video, VideoOff, PhoneOff } from 'lucide-react';
 
 export interface RemotePeerMedia {
@@ -11,11 +11,21 @@ export interface RemotePeerMedia {
 
 export function RemoteAudioPlayer({ stream, name }: { stream: MediaStream; name: string }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioTrackIds = stream
+    .getAudioTracks()
+    .map((t) => t.id)
+    .join(',');
 
   useEffect(() => {
     const audioEl = audioRef.current;
-    if (audioEl && stream) {
-      audioEl.srcObject = stream;
+    const audioTracks = stream.getAudioTracks();
+    if (!audioEl || audioTracks.length === 0) return;
+
+    audioEl.srcObject = new MediaStream(audioTracks);
+    audioEl.muted = false;
+    audioEl.volume = 1.0;
+
+    const tryPlay = () => {
       audioEl.muted = false;
       audioEl.volume = 1.0;
       const playPromise = audioEl.play();
@@ -24,13 +34,21 @@ export function RemoteAudioPlayer({ stream, name }: { stream: MediaStream; name:
           console.warn(`[Voice] Audio autoplay waiting for interaction for ${name}:`, err);
         });
       }
-    }
-  }, [stream, name]);
+    };
+
+    tryPlay();
+
+    // Ensure playback starts if remote peer enables mic after initial connection
+    audioTracks.forEach((track) => track.addEventListener('unmute', tryPlay));
+    return () => {
+      audioTracks.forEach((track) => track.removeEventListener('unmute', tryPlay));
+    };
+  }, [stream, audioTrackIds, name]);
 
   useEffect(() => {
     const unlockAudio = () => {
       const audioEl = audioRef.current;
-      if (audioEl && stream) {
+      if (audioEl && audioEl.srcObject) {
         audioEl.muted = false;
         audioEl.volume = 1.0;
         audioEl.play().catch(() => {});
@@ -42,30 +60,49 @@ export function RemoteAudioPlayer({ stream, name }: { stream: MediaStream; name:
       window.removeEventListener('click', unlockAudio);
       window.removeEventListener('pointerdown', unlockAudio);
     };
-  }, [stream]);
+  }, []);
 
-  return <audio ref={audioRef} autoPlay playsInline style={{ display: 'none' }} />;
+  if (!audioTrackIds) return null;
+
+  return <audio ref={audioRef} autoPlay playsInline className="sr-only" />;
 }
 
 export function RemotePeerVideoTile({ peer }: { peer: RemotePeerMedia }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [hasLiveVideo, setHasLiveVideo] = useState(false);
 
   useEffect(() => {
-    if (videoRef.current && peer.stream) {
-      videoRef.current.srcObject = peer.stream;
-    }
-  }, [peer.stream]);
+    const videoTracks = peer.stream.getVideoTracks();
+    const track = videoTracks[0];
 
-  const videoTracks = peer.stream.getVideoTracks();
-  const hasVideoTrack = videoTracks.length > 0 && videoTracks[0].enabled;
+    const syncVideoState = () => {
+      setHasLiveVideo(Boolean(track && track.enabled && !track.muted && track.readyState === 'live'));
+    };
+
+    syncVideoState();
+    if (videoRef.current) {
+      videoRef.current.srcObject = videoTracks.length > 0 ? new MediaStream(videoTracks) : null;
+    }
+
+    if (!track) return;
+    track.addEventListener('mute', syncVideoState);
+    track.addEventListener('unmute', syncVideoState);
+    track.addEventListener('ended', syncVideoState);
+    return () => {
+      track.removeEventListener('mute', syncVideoState);
+      track.removeEventListener('unmute', syncVideoState);
+      track.removeEventListener('ended', syncVideoState);
+    };
+  }, [peer.stream, hasLiveVideo]);
 
   return (
     <div className="relative w-40 sm:w-44 h-28 sm:h-32 bg-slate-900 rounded-2xl overflow-hidden border-2 border-indigo-500 shadow-2xl pointer-events-auto">
-      {hasVideoTrack ? (
+      {hasLiveVideo ? (
         <video
           ref={videoRef}
           autoPlay
           playsInline
+          muted
           className="w-full h-full object-cover block"
         />
       ) : (
@@ -76,7 +113,6 @@ export function RemotePeerVideoTile({ peer }: { peer: RemotePeerMedia }) {
           <span className="text-[10px] font-bold tracking-wider uppercase text-slate-400">Voice Active</span>
         </div>
       )}
-      <RemoteAudioPlayer stream={peer.stream} name={peer.name} />
       <div className="absolute bottom-1.5 left-2 px-2 py-0.5 rounded bg-black/70 backdrop-blur-md text-[9px] font-bold text-white uppercase tracking-wider flex items-center gap-1.5 border border-white/10 max-w-[85%]">
         <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0"></span>
         <span className="truncate">{peer.name}</span>
@@ -160,8 +196,8 @@ export function VoiceVideoOverlay({
         </div>
       )}
 
-      <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 animate-in slide-in-from-bottom-5 fade-in duration-300 pointer-events-auto">
-        <div className="flex items-center gap-2.5 px-3 py-2 rounded-full bg-slate-900/90 backdrop-blur-2xl border border-white/15 shadow-[0_10px_35px_rgba(0,0,0,0.6)]">
+      <div className="absolute bottom-3 left-3 sm:bottom-5 sm:left-1/2 sm:-translate-x-1/2 z-30 animate-in slide-in-from-bottom-5 fade-in duration-300 pointer-events-auto">
+        <div className="flex items-center gap-2 sm:gap-2.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-full bg-slate-900/90 backdrop-blur-2xl border border-white/15 shadow-[0_10px_35px_rgba(0,0,0,0.6)]">
           <div className="relative flex items-center justify-center">
             {isSpeaking && isMicActive && (
               <span className="absolute w-14 h-14 rounded-full bg-emerald-500/40 animate-ping pointer-events-none" />

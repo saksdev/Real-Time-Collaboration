@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { MessageSquare, Send, Users, X } from 'lucide-react';
+import { MessageSquare, Send, X } from 'lucide-react';
 import { MAX_CHAT_MESSAGE_LENGTH } from '@/lib/validation';
 
 export interface ChatMessage {
@@ -21,11 +21,8 @@ export interface ActivePeerInfo {
 
 interface CollabSidebarProps {
   theme: 'dark' | 'light';
-  sidebarTab: 'chat' | 'people';
-  onTabChange: (tab: 'chat' | 'people') => void;
   onClose: () => void;
   peerCount: number;
-  activePeers: ActivePeerInfo[];
   chatMessages: ChatMessage[];
   newMessageText: string;
   onNewMessageChange: (text: string) => void;
@@ -36,11 +33,8 @@ interface CollabSidebarProps {
 
 export function CollabSidebar({
   theme,
-  sidebarTab,
-  onTabChange,
   onClose,
   peerCount,
-  activePeers,
   chatMessages,
   newMessageText,
   onNewMessageChange,
@@ -49,12 +43,17 @@ export function CollabSidebar({
   displayName,
 }: CollabSidebarProps) {
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (chatEndRef.current) {
       chatEndRef.current.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [chatMessages, sidebarTab]);
+  }, [chatMessages]);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
 
   const formatTime = (timestamp: number) =>
     new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -72,7 +71,7 @@ export function CollabSidebar({
             rel="noopener noreferrer"
             className={`underline break-all ${
               isMe
-                ? 'text-indigo-200 hover:text-white font-medium'
+                ? 'text-indigo-100 hover:text-white font-medium'
                 : theme === 'light'
                   ? 'text-indigo-600 hover:text-indigo-800 font-medium'
                   : 'text-indigo-400 hover:text-indigo-300 font-medium'
@@ -86,6 +85,8 @@ export function CollabSidebar({
     });
   };
 
+  const canSend = newMessageText.trim().length > 0;
+
   return (
     <>
       <div
@@ -94,11 +95,11 @@ export function CollabSidebar({
         aria-hidden="true"
       />
       <aside
-        aria-label="Workspace chat and participants"
+        aria-label="Room chat"
         className={`
           fixed bottom-0 left-0 right-0 z-40 md:static md:z-auto
-          w-full md:w-80
-          h-[70vh] md:h-full
+          w-full md:w-80 lg:w-84
+          h-[72vh] md:h-full
           rounded-t-2xl md:rounded-none
           border-t md:border-t-0 md:border-l
           flex flex-col
@@ -112,167 +113,155 @@ export function CollabSidebar({
         </div>
 
         <div
-          className={`px-2 py-1.5 border-b flex items-center gap-1 shrink-0 bg-black/[0.05] ${
-            theme === 'light' ? 'border-slate-200' : 'border-white/5'
+          className={`px-3.5 py-2.5 border-b flex items-center justify-between shrink-0 ${
+            theme === 'light' ? 'bg-slate-50/80 border-slate-200' : 'bg-black/20 border-white/5'
           }`}
         >
-          <button
-            type="button"
-            onClick={() => onTabChange('chat')}
-            className={`flex-1 flex items-center justify-center gap-2 py-2 text-[10px] font-bold uppercase tracking-widest rounded-md transition-all ${
-              sidebarTab === 'chat'
-                ? 'bg-indigo-500 text-white shadow-md'
-                : theme === 'light'
-                  ? 'text-slate-500 hover:bg-slate-100 hover:text-slate-700'
-                  : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
-            }`}
-          >
-            <MessageSquare size={13} />
-            Chat Room
-          </button>
-          <button
-            type="button"
-            onClick={() => onTabChange('people')}
-            className={`flex-1 flex items-center justify-center gap-2 py-2 text-[10px] font-bold uppercase tracking-widest rounded-md transition-all ${
-              sidebarTab === 'people'
-                ? 'bg-indigo-500 text-white shadow-md'
-                : theme === 'light'
-                  ? 'text-slate-500 hover:bg-slate-100 hover:text-slate-700'
-                  : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
-            }`}
-          >
-            <Users size={13} />
-            People ({peerCount})
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close sidebar"
-            className={`md:hidden p-1.5 rounded-md ${
-              theme === 'light' ? 'text-slate-500 hover:bg-slate-100' : 'text-slate-400 hover:bg-white/5'
-            }`}
-          >
-            <X size={14} />
-          </button>
+          <div className="flex items-center gap-2">
+            <MessageSquare size={14} className="text-indigo-400" />
+            <span
+              className={`text-xs font-bold uppercase tracking-wider ${
+                theme === 'light' ? 'text-slate-700' : 'text-slate-200'
+              }`}
+            >
+              Room Chat
+            </span>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <span className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              {peerCount} online
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close chat"
+              className={`p-1 rounded-lg transition-colors ${
+                theme === 'light'
+                  ? 'text-slate-500 hover:bg-slate-200/70'
+                  : 'text-slate-400 hover:bg-white/10 hover:text-white'
+              }`}
+              title="Close Chat"
+            >
+              <X size={15} />
+            </button>
+          </div>
         </div>
 
-        {sidebarTab === 'chat' ? (
-          <div className="flex-1 min-h-0 flex flex-col">
-            <div className="flex-1 overflow-y-auto p-4 custom-scrollbar flex flex-col gap-3">
-              {chatMessages.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center text-center p-4">
-                  <MessageSquare size={24} className="text-slate-600 mb-2 opacity-50" />
-                  <p className="text-[11px] text-slate-500 font-medium">
-                    No messages yet. Send a note to connect!
-                  </p>
+        <div className="flex-1 min-h-0 flex flex-col">
+          <div className="flex-1 overflow-y-auto p-3.5 custom-scrollbar flex flex-col gap-2.5">
+            {chatMessages.length === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center p-6">
+                <div
+                  className={`w-11 h-11 rounded-2xl flex items-center justify-center mb-3 ${
+                    theme === 'light' ? 'bg-indigo-50 text-indigo-500' : 'bg-indigo-500/10 text-indigo-400'
+                  }`}
+                >
+                  <MessageSquare size={20} />
                 </div>
-              ) : (
-                chatMessages.map((msg, i) => {
-                  const isMe =
-                    msg.senderId !== undefined
-                      ? msg.senderId === localClientId
-                      : msg.sender === displayName;
-                  return (
-                    <div key={`${msg.timestamp}-${i}`} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                      <div className="flex items-center gap-1.5 mb-1">
+                <p className={`text-xs font-semibold mb-1 ${theme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                  No messages yet
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Send a message or link to collaborate with everyone in this room.
+                </p>
+              </div>
+            ) : (
+              chatMessages.map((msg, i) => {
+                const isMe =
+                  msg.senderId !== undefined
+                    ? msg.senderId === localClientId
+                    : msg.sender === displayName;
+                const prev = i > 0 ? chatMessages[i - 1] : null;
+                const sameSenderAsPrev =
+                  prev !== null &&
+                  ((msg.senderId !== undefined && prev.senderId === msg.senderId) ||
+                    (msg.senderId === undefined && prev.sender === msg.sender)) &&
+                  msg.timestamp - prev.timestamp < 120000;
+
+                return (
+                  <div
+                    key={`${msg.timestamp}-${i}`}
+                    className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} ${
+                      sameSenderAsPrev ? 'mt-0' : 'mt-1.5'
+                    }`}
+                  >
+                    {!sameSenderAsPrev && (
+                      <div className={`flex items-center gap-1.5 mb-1 ${isMe ? 'flex-row-reverse' : ''}`}>
+                        {!isMe && (
+                          <span
+                            className="w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-black text-white shrink-0"
+                            style={{ backgroundColor: msg.color || '#6366f1' }}
+                          >
+                            {(msg.sender || '?').charAt(0).toUpperCase()}
+                          </span>
+                        )}
                         <span
-                          className="text-[9px] font-bold tracking-wide uppercase px-1 rounded"
-                          style={{ color: msg.color, backgroundColor: `${msg.color}15` }}
+                          className="text-[10px] font-bold tracking-wide"
+                          style={{ color: isMe ? (theme === 'light' ? '#4f46e5' : '#818cf8') : msg.color }}
                         >
-                          {msg.sender}
+                          {isMe ? 'You' : msg.sender}
                         </span>
-                        <span className="text-[8px] text-slate-500 font-mono">
+                        <span className="text-[9px] text-slate-500 font-mono">
                           {formatTime(msg.timestamp)}
                         </span>
                       </div>
-                      <div
-                        className={`px-3 py-1.5 rounded-2xl text-xs max-w-[85%] break-words selection:bg-indigo-500/30 ${
-                          isMe
-                            ? 'bg-indigo-500 text-white rounded-tr-none'
-                            : theme === 'light'
-                              ? 'bg-slate-100 text-slate-800 rounded-tl-none border border-slate-200/50'
-                              : 'bg-white/5 text-slate-200 rounded-tl-none'
-                        }`}
-                      >
-                        {renderMessageText(msg.text, isMe)}
-                      </div>
+                    )}
+                    <div
+                      className={`px-3 py-2 rounded-2xl text-xs leading-relaxed max-w-[86%] break-words selection:bg-indigo-500/30 ${
+                        isMe
+                          ? 'bg-indigo-500 text-white rounded-tr-sm shadow-sm shadow-indigo-500/20'
+                          : theme === 'light'
+                            ? 'bg-slate-100 text-slate-800 rounded-tl-sm border border-slate-200/70'
+                            : 'bg-white/[0.06] text-slate-100 rounded-tl-sm border border-white/5'
+                      }`}
+                    >
+                      {renderMessageText(msg.text, isMe)}
                     </div>
-                  );
-                })
-              )}
-              <div ref={chatEndRef} />
-            </div>
+                  </div>
+                );
+              })
+            )}
+            <div ref={chatEndRef} />
+          </div>
 
-            <form
-              onSubmit={onSendMessage}
-              className={`p-3 border-t flex gap-1.5 shrink-0 ${
-                theme === 'light' ? 'border-slate-200' : 'border-white/5'
-              }`}
-            >
+          <form
+            onSubmit={onSendMessage}
+            className={`p-3 border-t flex flex-col gap-1.5 shrink-0 ${
+              theme === 'light' ? 'border-slate-200 bg-slate-50/60' : 'border-white/5 bg-black/20'
+            }`}
+          >
+            <div className="flex gap-2 items-center">
               <input
+                ref={inputRef}
                 type="text"
                 value={newMessageText}
                 maxLength={MAX_CHAT_MESSAGE_LENGTH}
                 onChange={(e) => onNewMessageChange(e.target.value)}
-                placeholder="Type a message..."
+                placeholder="Write a message..."
                 aria-label="Chat message"
-                className={`flex-1 text-xs px-3 py-2 rounded-lg border focus:outline-none focus:border-indigo-500 transition-all ${
+                className={`flex-1 text-xs px-3.5 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 transition-all ${
                   theme === 'light'
-                    ? 'bg-slate-50 border-slate-200 text-slate-800'
-                    : 'bg-black/30 border-white/5 text-slate-200'
+                    ? 'bg-white border-slate-200 text-slate-800 placeholder-slate-400'
+                    : 'bg-black/40 border-white/10 text-slate-100 placeholder-slate-500'
                 }`}
               />
               <button
                 type="submit"
+                disabled={!canSend}
                 aria-label="Send message"
-                className="p-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white shadow-md active:scale-95 transition-all"
+                className="p-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-600 disabled:opacity-40 disabled:hover:bg-indigo-500 text-white shadow-md shadow-indigo-500/20 active:scale-95 transition-all"
               >
-                <Send size={13} />
+                <Send size={14} />
               </button>
-            </form>
-          </div>
-        ) : (
-          <div className="flex-1 overflow-y-auto p-4 custom-scrollbar flex flex-col gap-2">
-            {activePeers.length === 0 ? (
-              <div className="text-center py-4 text-slate-500 text-xs font-medium">
-                Waiting for connections...
-              </div>
-            ) : (
-              activePeers.map((peer) => (
-                <div
-                  key={peer.clientId}
-                  className={`flex items-center justify-between gap-3 py-2 px-2.5 rounded-lg transition-colors ${
-                    theme === 'light' ? 'hover:bg-slate-100' : 'hover:bg-white/[0.02]'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black text-white shadow-inner select-none shrink-0"
-                      style={{ backgroundColor: peer.color }}
-                    >
-                      {peer.name.charAt(0).toUpperCase()}
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <span
-                        className={`text-xs font-bold truncate ${
-                          theme === 'light' ? 'text-slate-700' : 'text-slate-200'
-                        }`}
-                      >
-                        {peer.name}
-                        {peer.isLocal && (
-                          <span className="ml-1.5 text-[8px] font-bold bg-indigo-500/10 text-indigo-400 px-1.5 py-0.5 rounded uppercase">
-                            You
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                  <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: peer.color }}></span>
-                </div>
-              ))
+            </div>
+            {newMessageText.length > MAX_CHAT_MESSAGE_LENGTH - 300 && (
+              <span className="text-[10px] text-right text-slate-500 font-mono">
+                {newMessageText.length}/{MAX_CHAT_MESSAGE_LENGTH}
+              </span>
             )}
-          </div>
-        )}
+          </form>
+        </div>
       </aside>
     </>
   );

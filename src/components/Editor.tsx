@@ -22,6 +22,8 @@ import {
   Copy,
   Undo2,
   Redo2,
+  MessageSquare,
+  ChevronDown,
 } from 'lucide-react';
 import type { editor } from 'monaco-editor';
 import { MonacoYjsBinding } from '@/lib/monaco-yjs-binding';
@@ -132,9 +134,11 @@ function EditorInner({
   const [activePeers, setActivePeers] = useState<ActivePeerInfo[]>([]);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [showPeerList, setShowPeerList] = useState(false);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toast, setToast] = useState<null | { message: string; kind?: 'success' | 'info' }>(null);
 
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
   const bindingRef = useRef<MonacoYjsBinding | null>(null);
   const styleCacheRef = useRef<Map<number, string>>(new Map());
@@ -159,6 +163,7 @@ function EditorInner({
   const localStreamRef = useRef<MediaStream | null>(null);
   const [remotePeers, setRemotePeers] = useState<RemotePeerMedia[]>([]);
   const peerConnectionsRef = useRef<Map<number, RTCPeerConnection>>(new Map());
+  const remoteStreamsRef = useRef<Map<number, MediaStream>>(new Map());
   const pendingIceRef = useRef<Map<number, RTCIceCandidateInit[]>>(new Map());
   const processedSignalsRef = useRef<Set<string>>(new Set());
 
@@ -170,7 +175,34 @@ function EditorInner({
   // P2P Chat States
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [newMessageText, setNewMessageText] = useState('');
-  const [sidebarTab, setSidebarTab] = useState<'chat' | 'people'>('chat');
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [chatPreview, setChatPreview] = useState<ChatMessage | null>(null);
+  const isChatOpenRef = useRef(false);
+  const lastSeenChatCountRef = useRef(0);
+
+  useEffect(() => {
+    isChatOpenRef.current = showPeerList;
+    if (showPeerList) {
+      setUnreadCount(0);
+      setChatPreview(null);
+    }
+  }, [showPeerList]);
+
+  // Close Profile Menu on outside click
+  useEffect(() => {
+    if (!showProfileMenu) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setShowProfileMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+    };
+  }, [showProfileMenu]);
 
   // Keep localStreamRef synced & stop hardware tracks on unmount
   useEffect(() => {
@@ -192,6 +224,7 @@ function EditorInner({
       if (e.key === 'Escape') {
         setMobileMenuOpen(false);
         setShowPeerList(false);
+        setShowProfileMenu(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -403,6 +436,8 @@ function EditorInner({
     const updatePeerTracks = (pc: RTCPeerConnection, stream: MediaStream | null) => {
       const audioTrack = stream ? stream.getAudioTracks()[0] || null : null;
       const videoTrack = stream ? stream.getVideoTracks()[0] || null : null;
+      if (audioTrack) audioTrack.enabled = true;
+      if (videoTrack) videoTrack.enabled = true;
 
       const transceivers = pc.getTransceivers();
       const audioTrans = transceivers.find(
@@ -413,9 +448,11 @@ function EditorInner({
       );
 
       if (audioTrans?.sender) {
+        audioTrans.direction = 'sendrecv';
         audioTrans.sender.replaceTrack(audioTrack).catch(() => {});
       }
       if (videoTrans?.sender) {
+        videoTrans.direction = 'sendrecv';
         videoTrans.sender.replaceTrack(videoTrack).catch(() => {});
       }
     };
@@ -449,13 +486,31 @@ function EditorInner({
       updatePeerTracks(pc, localStreamRef.current);
 
       pc.ontrack = (event) => {
-        const stream = event.streams[0] || new MediaStream([event.track]);
+        let combinedStream = remoteStreamsRef.current.get(targetPeerId);
+        if (!combinedStream) {
+          combinedStream = new MediaStream();
+          remoteStreamsRef.current.set(targetPeerId, combinedStream);
+        }
+
+        // Preserve both audio and video tracks in one MediaStream per peer
+        combinedStream
+          .getTracks()
+          .filter((t) => t.kind === event.track.kind && t.id !== event.track.id)
+          .forEach((oldTrack) => combinedStream.removeTrack(oldTrack));
+
+        if (!combinedStream.getTracks().some((t) => t.id === event.track.id)) {
+          combinedStream.addTrack(event.track);
+        }
+
+        const updatedStream = new MediaStream(combinedStream.getTracks());
         setRemotePeers((prev) => {
           const exists = prev.some((p) => p.peerId === targetPeerId);
           if (exists) {
-            return prev.map((p) => (p.peerId === targetPeerId ? { ...p, stream } : p));
+            return prev.map((p) =>
+              p.peerId === targetPeerId ? { ...p, name: targetName, stream: updatedStream } : p
+            );
           }
-          return [...prev, { peerId: targetPeerId, name: targetName, stream }];
+          return [...prev, { peerId: targetPeerId, name: targetName, stream: updatedStream }];
         });
       };
 
@@ -474,6 +529,24 @@ function EditorInner({
       return pc;
     };
 
+    const sendOfferToPeer = (clientID: number, peerName: string) => {
+      const pc = getOrCreatePeerConnection(clientID, peerName);
+      updatePeerTracks(pc, localStreamRef.current);
+
+      pc.createOffer()
+        .then((offer) =>
+          pc.setLocalDescription(offer).then(() => {
+            signalsMap.set(`offer_${clientID}_${myId}_${Date.now()}`, {
+              to: clientID,
+              from: myId,
+              fromName: safeDisplayName,
+              offer,
+            });
+          })
+        )
+        .catch(() => {});
+    };
+
     const states = provider.awareness.getStates() as Map<number, AwarenessPeerState>;
     states.forEach((state, clientID) => {
       if (clientID !== myId) {
@@ -485,24 +558,23 @@ function EditorInner({
     if (localStream) {
       states.forEach((state, clientID) => {
         if (clientID !== myId) {
-          const pc = getOrCreatePeerConnection(clientID, state.user?.name || 'Peer');
-          updatePeerTracks(pc, localStream);
-
-          pc.createOffer()
-            .then((offer) =>
-              pc.setLocalDescription(offer).then(() => {
-                signalsMap.set(`offer_${clientID}_${myId}_${Date.now()}`, {
-                  to: clientID,
-                  from: myId,
-                  fromName: safeDisplayName,
-                  offer,
-                });
-              })
-            )
-            .catch(() => {});
+          sendOfferToPeer(clientID, state.user?.name || 'Peer');
         }
       });
     }
+
+    // If a new peer joins while we already have active mic/camera, initiate offer to them
+    const handleAwarenessJoin = ({ added }: { added: number[] }) => {
+      if (!localStreamRef.current || added.length === 0) return;
+      const currentStates = provider.awareness.getStates() as Map<number, AwarenessPeerState>;
+      for (const clientID of added) {
+        if (clientID !== myId) {
+          const peerName = currentStates.get(clientID)?.user?.name || 'Peer';
+          sendOfferToPeer(clientID, peerName);
+        }
+      }
+    };
+    provider.awareness.on('change', handleAwarenessJoin);
 
     const processSignal = async (signalData: WebRTCSignalPayload, key: string) => {
       if (signalData.to !== myId || processedSignalsRef.current.has(key)) return;
@@ -574,6 +646,7 @@ function EditorInner({
     signalsMap.observe(handleSignalsChange);
     return () => {
       signalsMap.unobserve(handleSignalsChange);
+      provider.awareness.off('change', handleAwarenessJoin);
     };
   }, [localStream, ydoc, provider, safeDisplayName]);
 
@@ -581,6 +654,7 @@ function EditorInner({
   useEffect(() => {
     const connections = peerConnectionsRef.current;
     const pendingIce = pendingIceRef.current;
+    const remoteStreams = remoteStreamsRef.current;
     return () => {
       connections.forEach((pc) => {
         try {
@@ -591,15 +665,35 @@ function EditorInner({
       });
       connections.clear();
       pendingIce.clear();
+      remoteStreams.clear();
     };
   }, []);
 
-  // Synchronize Chat Room using Yjs Array
+  // Synchronize Chat Room using Yjs Array + Incoming Message Preview when Chat is Closed
   useEffect(() => {
     const chatArray = ydoc.getArray<ChatMessage>('chat-messages');
+    lastSeenChatCountRef.current = chatArray.length;
 
     const handleChatChange = () => {
-      setChatMessages(chatArray.toArray());
+      const messages = chatArray.toArray();
+      setChatMessages(messages);
+
+      const prevCount = lastSeenChatCountRef.current;
+      lastSeenChatCountRef.current = messages.length;
+
+      if (messages.length > prevCount && !isChatOpenRef.current) {
+        const latest = messages[messages.length - 1];
+        const isFromMe =
+          latest.senderId !== undefined
+            ? latest.senderId === provider.awareness.clientID
+            : latest.sender === safeDisplayName;
+        const isRecent = Date.now() - latest.timestamp < 15000;
+
+        if (!isFromMe && isRecent) {
+          setUnreadCount((c) => c + (messages.length - prevCount));
+          setChatPreview(latest);
+        }
+      }
     };
 
     chatArray.observe(handleChatChange);
@@ -608,7 +702,14 @@ function EditorInner({
     return () => {
       chatArray.unobserve(handleChatChange);
     };
-  }, [ydoc]);
+  }, [ydoc, provider.awareness.clientID, safeDisplayName]);
+
+  // Auto-hide incoming chat preview bubble after 5 seconds
+  useEffect(() => {
+    if (!chatPreview) return;
+    const timer = setTimeout(() => setChatPreview(null), 5000);
+    return () => clearTimeout(timer);
+  }, [chatPreview]);
 
   // Automatically dismiss toast notifications after 3 seconds
   useEffect(() => {
@@ -696,6 +797,7 @@ function EditorInner({
           }
           peerConnectionsRef.current.delete(peerId);
           pendingIceRef.current.delete(peerId);
+          remoteStreamsRef.current.delete(peerId);
           setRemotePeers((prev) => prev.filter((p) => p.peerId !== peerId));
         }
       });
@@ -922,44 +1024,27 @@ function EditorInner({
           theme === 'light' ? 'bg-white border-slate-200 shadow-sm' : 'bg-slate-900/40 border-white/5'
         }`}
       >
-        {/* Left: Brand logo & Room Badge */}
-        <div className="flex items-center gap-2 sm:gap-4 min-w-0">
-          <div className="flex items-center gap-2 sm:gap-3">
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-tr from-indigo-500 to-cyan-400 flex items-center justify-center text-white font-black text-lg sm:text-xl shadow-lg shadow-indigo-500/20 select-none shrink-0">
-              D
-            </div>
-            <div className="flex flex-col min-w-0">
-              <div className="flex items-center gap-2">
-                <span
-                  className={`font-bold tracking-tight text-xs sm:text-sm truncate ${
-                    theme === 'light' ? 'text-slate-800' : 'text-white'
-                  }`}
-                >
-                  DocSync <span className="text-indigo-400">PRO</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopyInvite}
-                  aria-label="Copy workspace invite link"
-                  className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-md border transition-colors ${
-                    theme === 'light'
-                      ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
-                      : 'bg-indigo-500/10 border-indigo-500/25 text-indigo-300 hover:bg-indigo-500/20'
-                  }`}
-                  title="Copy Workspace Invite Link"
-                >
-                  #{normalizedRoomBadge}
-                </button>
-              </div>
-              <span className="hidden sm:block text-[10px] text-slate-500 font-mono">
-                CRDT live workspace
-              </span>
-            </div>
+        {/* Left: Clean Brand Logo (No Room ID badge) */}
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-tr from-indigo-500 to-cyan-400 flex items-center justify-center text-white font-black text-lg sm:text-xl shadow-lg shadow-indigo-500/20 select-none shrink-0">
+            D
+          </div>
+          <div className="flex flex-col min-w-0">
+            <span
+              className={`font-bold tracking-tight text-xs sm:text-sm truncate ${
+                theme === 'light' ? 'text-slate-800' : 'text-white'
+              }`}
+            >
+              DocSync <span className="text-indigo-400">PRO</span>
+            </span>
+            <span className="hidden sm:block text-[10px] text-slate-500 font-mono">
+              CRDT workspace
+            </span>
           </div>
         </div>
 
         {/* Center Section: Language, Run, Font size, Undo/Redo, Formatting */}
-        <div className="hidden md:flex items-center gap-2">
+        <div className="hidden lg:flex items-center gap-2">
           <div className="flex items-center gap-1">
             <Code2 size={15} className="text-indigo-400" />
             <select
@@ -1118,42 +1203,19 @@ function EditorInner({
           </button>
         </div>
 
-        {/* Right Side: Connections & Actions */}
+        {/* Right Side: Responsive Tools Toggle, Theme, and Unified Profile Menu */}
         <div className="flex items-center gap-1.5 sm:gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              if (!showConsole) {
-                void handleRunCode();
-              } else {
-                setShowConsole(false);
-              }
-            }}
-            aria-label="Toggle output console"
-            aria-pressed={showConsole}
-            className={`p-2 rounded-lg transition-all border ${
-              showConsole
-                ? 'bg-indigo-500 text-white border-indigo-400/20 shadow-md'
-                : theme === 'light'
-                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-200'
-                  : 'bg-white/5 hover:bg-white/10 text-slate-400 border-white/5'
-            }`}
-            title="Toggle Output Terminal & Compile Code"
-          >
-            <Terminal size={16} />
-          </button>
-
           <button
             type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             aria-label="Toggle editor controls menu"
             aria-expanded={mobileMenuOpen}
-            className={`md:hidden p-2 rounded-lg transition-all border ${
+            className={`lg:hidden p-2 rounded-lg transition-all border ${
               theme === 'light'
                 ? 'bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-200'
                 : 'bg-white/5 hover:bg-white/10 text-slate-400 border-white/5'
             }`}
-            title="Menu"
+            title="Editor Controls"
           >
             {mobileMenuOpen ? <X size={16} /> : <Menu size={16} />}
           </button>
@@ -1172,59 +1234,195 @@ function EditorInner({
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowPeerList(!showPeerList)}
-            aria-label="Toggle chat and collaborators panel"
-            aria-expanded={showPeerList}
-            className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 rounded-lg text-xs font-bold transition-all border ${
-              showPeerList
-                ? 'bg-indigo-500/10 text-indigo-400 border-indigo-500/30'
-                : theme === 'light'
-                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
-                  : 'bg-white/5 hover:bg-white/10 text-slate-300 border-white/5'
-            }`}
-          >
-            <Users size={14} />
-            <span>{peerCount}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleCopyInvite}
-            aria-label="Copy invite link"
-            className={`p-2 rounded-lg transition-all border ${
-              theme === 'light'
-                ? 'bg-slate-900 text-white hover:bg-slate-800'
-                : 'bg-indigo-500 hover:bg-indigo-600 text-white border-indigo-400/20 shadow-lg shadow-indigo-500/10'
-            }`}
-            title="Copy Invite Link"
-          >
-            <Link2 size={16} />
-          </button>
-
-          {onExit && (
+          {/* Unified Profile Dropdown (Invite Link, People, Chat, Exit Room) */}
+          <div className="relative" ref={profileMenuRef}>
             <button
               type="button"
-              onClick={onExit}
-              aria-label="Exit room"
-              className={`p-2 rounded-lg transition-all border ${
-                theme === 'light'
-                  ? 'bg-red-50 hover:bg-red-100 text-red-600 border-red-200/50'
-                  : 'bg-red-500/10 hover:bg-red-500/20 text-red-400 border-red-500/20'
+              onClick={() => setShowProfileMenu((prev) => !prev)}
+              aria-label="Open profile and room menu"
+              aria-expanded={showProfileMenu}
+              aria-haspopup="menu"
+              className={`flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-full border transition-all ${
+                showProfileMenu
+                  ? 'border-indigo-500/50 bg-indigo-500/10'
+                  : theme === 'light'
+                    ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-white'
               }`}
-              title="Exit Room"
             >
-              <LogOut size={16} />
+              <div className="relative">
+                <div
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-black text-white shadow-inner select-none"
+                  style={{ backgroundColor: safeColor }}
+                >
+                  {safeDisplayName.charAt(0).toUpperCase()}
+                </div>
+                <span
+                  className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 ${
+                    theme === 'light' ? 'border-white' : 'border-[#0b0c10]'
+                  } ${statusDisplay.color}`}
+                />
+              </div>
+              <span className="hidden sm:inline text-xs font-semibold max-w-[100px] truncate">
+                {safeDisplayName}
+              </span>
+              <ChevronDown
+                size={13}
+                className={`text-slate-400 transition-transform duration-200 ${
+                  showProfileMenu ? 'rotate-180' : ''
+                }`}
+              />
             </button>
-          )}
+
+            {showProfileMenu && (
+              <div
+                role="menu"
+                className={`absolute right-0 mt-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl border shadow-2xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150 ${
+                  theme === 'light'
+                    ? 'bg-white border-slate-200 text-slate-800'
+                    : 'bg-[#121521] border-white/10 text-slate-100'
+                }`}
+              >
+                {/* Profile & Room Summary */}
+                <div
+                  className={`px-4 py-3 border-b flex items-center gap-3 ${
+                    theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-white/[0.03] border-white/5'
+                  }`}
+                >
+                  <div
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-black text-white shrink-0"
+                    style={{ backgroundColor: safeColor }}
+                  >
+                    {safeDisplayName.charAt(0).toUpperCase()}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold truncate">{safeDisplayName}</p>
+                    <div className="flex items-center gap-1.5 mt-0.5">
+                      <span className="text-[10px] font-mono text-indigo-400 font-semibold">
+                        Room #{normalizedRoomBadge}
+                      </span>
+                      <span className="text-slate-500">•</span>
+                      <span className="text-[10px] text-slate-400">{statusDisplay.label}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Copy Invite Link */}
+                <div className="p-2">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      void handleCopyInvite();
+                      setShowProfileMenu(false);
+                    }}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                      theme === 'light' ? 'hover:bg-slate-100 text-slate-700' : 'hover:bg-white/5 text-slate-200'
+                    }`}
+                  >
+                    <Link2 size={15} className="text-indigo-400" />
+                    <span className="flex-1 text-left">Copy Invite Link</span>
+                  </button>
+                </div>
+
+                {/* People Joined Container */}
+                <div
+                  className={`px-3 pb-2.5 pt-2 border-t ${
+                    theme === 'light' ? 'border-slate-200' : 'border-white/5'
+                  }`}
+                >
+                  <div className="flex items-center justify-between px-1 mb-2">
+                    <div className="flex items-center gap-1.5">
+                      <Users size={13} className="text-cyan-400" />
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        People Joined
+                      </span>
+                    </div>
+                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-500/15 text-indigo-400">
+                      {peerCount}
+                    </span>
+                  </div>
+
+                  <div
+                    className={`max-h-44 overflow-y-auto custom-scrollbar rounded-xl border p-1.5 flex flex-col gap-1 ${
+                      theme === 'light'
+                        ? 'bg-slate-50/80 border-slate-200/80'
+                        : 'bg-black/25 border-white/5'
+                    }`}
+                  >
+                    {activePeers.length === 0 ? (
+                      <div className="py-3 text-center text-[11px] text-slate-500">
+                        Waiting for peers...
+                      </div>
+                    ) : (
+                      activePeers.map((peer) => (
+                        <div
+                          key={peer.clientId}
+                          className={`flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-lg ${
+                            theme === 'light' ? 'hover:bg-white' : 'hover:bg-white/[0.04]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black text-white shrink-0"
+                              style={{ backgroundColor: peer.color }}
+                            >
+                              {peer.name.charAt(0).toUpperCase()}
+                            </span>
+                            <span className="text-xs font-semibold truncate">
+                              {peer.name}
+                              {peer.isLocal && (
+                                <span className="ml-1.5 text-[8px] font-bold bg-indigo-500/15 text-indigo-400 px-1.5 py-0.5 rounded uppercase">
+                                  You
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: peer.color }}
+                            title="Online"
+                          />
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                {onExit && (
+                  <div
+                    className={`p-1.5 border-t ${
+                      theme === 'light' ? 'border-slate-200' : 'border-white/5'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowProfileMenu(false);
+                        onExit();
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold transition-colors ${
+                        theme === 'light'
+                          ? 'text-red-600 hover:bg-red-50'
+                          : 'text-red-400 hover:bg-red-500/10'
+                      }`}
+                    >
+                      <LogOut size={15} />
+                      <span>Exit Room</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
-      {/* MOBILE DROPDOWN MENU */}
+      {/* MOBILE / TABLET DROPDOWN MENU */}
       {mobileMenuOpen && (
         <div
-          className={`md:hidden flex items-center flex-wrap gap-2 px-3 py-2.5 border-b shrink-0 ${
+          className={`lg:hidden flex items-center flex-wrap gap-2 px-3 py-2.5 border-b shrink-0 ${
             theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-slate-900/60 border-white/5'
           }`}
         >
@@ -1382,7 +1580,7 @@ function EditorInner({
                 lineNumbersMinChars: 3,
                 cursorBlinking: 'smooth',
                 cursorSmoothCaretAnimation: 'on',
-                padding: { top: 24, bottom: 24 },
+                padding: { top: 24, bottom: 76 },
                 fontFamily:
                   'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
                 quickSuggestions: suggestionsEnabled,
@@ -1412,6 +1610,118 @@ function EditorInner({
               onToggleVideo={toggleVideoCamera}
               onEndCall={handleEndCall}
             />
+
+            {/* Bottom-Right Floating Dock: Incoming Message Preview + Chat & Compiler */}
+            <div className="absolute bottom-3 right-3 sm:bottom-5 sm:right-5 z-30 flex flex-col items-end sm:flex-row sm:items-end gap-2.5 pointer-events-none">
+              {/* Incoming Message Preview Bubble beside Compiler/Dock when Chat is inactive */}
+              {chatPreview && !showPeerList && (
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    setShowPeerList(true);
+                    setChatPreview(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      setShowPeerList(true);
+                      setChatPreview(null);
+                    }
+                  }}
+                  className={`pointer-events-auto cursor-pointer max-w-[240px] sm:max-w-[270px] rounded-2xl px-3.5 py-2.5 border shadow-2xl backdrop-blur-2xl animate-in slide-in-from-right-4 fade-in duration-200 transition-transform hover:scale-[1.02] ${
+                    theme === 'light'
+                      ? 'bg-white/95 border-slate-200 text-slate-800'
+                      : 'bg-slate-900/95 border-white/15 text-slate-100'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <span
+                      className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black text-white shrink-0 mt-0.5"
+                      style={{ backgroundColor: sanitizeHexColor(chatPreview.color) }}
+                    >
+                      {(chatPreview.sender || '?').charAt(0).toUpperCase()}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold truncate">{chatPreview.sender}</span>
+                        <button
+                          type="button"
+                          aria-label="Dismiss message preview"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setChatPreview(null);
+                          }}
+                          className="text-slate-400 hover:text-slate-200 p-0.5 -mr-1"
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                      <p
+                        className={`text-xs line-clamp-2 break-words mt-0.5 ${
+                          theme === 'light' ? 'text-slate-600' : 'text-slate-300'
+                        }`}
+                      >
+                        {chatPreview.text}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Bottom-Right Pill Bar: Chat & Compiler */}
+              <div
+                className={`pointer-events-auto flex items-center gap-1.5 px-2 py-1.5 sm:px-2.5 sm:py-2 rounded-full backdrop-blur-2xl border shadow-[0_10px_35px_rgba(0,0,0,0.45)] ${
+                  theme === 'light'
+                    ? 'bg-white/95 border-slate-200'
+                    : 'bg-slate-900/90 border-white/15'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setShowPeerList((prev) => !prev)}
+                  aria-label="Toggle chat room"
+                  aria-pressed={showPeerList}
+                  className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center transition-all active:scale-95 ${
+                    showPeerList
+                      ? 'bg-indigo-500 text-white shadow-md shadow-indigo-500/30'
+                      : theme === 'light'
+                        ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-white/10'
+                  }`}
+                  title="Room Chat"
+                >
+                  <MessageSquare size={18} />
+                  {unreadCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shadow">
+                      {unreadCount > 9 ? '9+' : unreadCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!showConsole) {
+                      void handleRunCode();
+                    } else {
+                      setShowConsole(false);
+                    }
+                  }}
+                  aria-label="Toggle output compiler console"
+                  aria-pressed={showConsole}
+                  className={`w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center transition-all active:scale-95 ${
+                    showConsole
+                      ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
+                      : theme === 'light'
+                        ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-white/10'
+                  }`}
+                  title={showConsole ? 'Close Compiler Console' : 'Run & Open Compiler Console'}
+                >
+                  <Terminal size={18} />
+                </button>
+              </div>
+            </div>
           </div>
 
           {showConsole && (
@@ -1433,11 +1743,8 @@ function EditorInner({
         {showPeerList && (
           <CollabSidebar
             theme={theme}
-            sidebarTab={sidebarTab}
-            onTabChange={setSidebarTab}
             onClose={() => setShowPeerList(false)}
             peerCount={peerCount}
-            activePeers={activePeers}
             chatMessages={chatMessages}
             newMessageText={newMessageText}
             onNewMessageChange={setNewMessageText}
@@ -1487,7 +1794,7 @@ function EditorInner({
         <div
           role="status"
           aria-live="polite"
-          className="absolute left-1/2 -translate-x-1/2 bottom-12 z-[70] animate-in fade-in duration-300"
+          className="absolute left-1/2 -translate-x-1/2 bottom-20 z-[70] animate-in fade-in duration-300 pointer-events-none"
         >
           <div
             className={`rounded-full px-4 py-2 shadow-2xl border ${
