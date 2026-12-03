@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { MessageSquare, Send, X } from 'lucide-react';
 import { MAX_CHAT_MESSAGE_LENGTH } from '@/lib/validation';
 
@@ -31,7 +31,7 @@ interface CollabSidebarProps {
   displayName: string;
 }
 
-export function CollabSidebar({
+export const CollabSidebar = memo(function CollabSidebar({
   theme,
   onClose,
   peerCount,
@@ -265,4 +265,4 @@ export function CollabSidebar({
       </aside>
     </>
   );
-}
+});

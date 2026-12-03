@@ -16,6 +16,10 @@ function getLanOrigins(): string[] {
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: getLanOrigins(),
+  poweredByHeader: false,
+  experimental: {
+    optimizePackageImports: ["lucide-react"],
+  },
 };
 
 export default nextConfig;

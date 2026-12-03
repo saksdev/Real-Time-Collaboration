@@ -71,6 +71,7 @@ export class MonacoYjsBinding {
   private _savedSelections = new Map<editor.IStandaloneCodeEditor, RelativeSelection>();
   private _decorations = new Map<editor.IStandaloneCodeEditor, string[]>();
   private _disposables: IDisposable[] = [];
+  private _lastBroadcastSelection: { start: number; end: number; isRtl: boolean } | null = null;
 
   constructor(
     monaco: Monaco,
@@ -126,7 +127,7 @@ export class MonacoYjsBinding {
           })
         );
       });
-      awareness.on('change', this._rerenderDecorations);
+      awareness.on('change', this._onAwarenessChange);
       this._rerenderDecorations();
     }
   }
@@ -151,6 +152,12 @@ export class MonacoYjsBinding {
     const startOffset = this.monacoModel.getOffsetAt(sel.getStartPosition());
     const endOffset = this.monacoModel.getOffsetAt(sel.getEndPosition());
     const isRtl = sel.getDirection() === this.monaco.SelectionDirection.RTL;
+
+    const prev = this._lastBroadcastSelection;
+    if (prev && prev.start === startOffset && prev.end === endOffset && prev.isRtl === isRtl) {
+      return;
+    }
+    this._lastBroadcastSelection = { start: startOffset, end: endOffset, isRtl };
 
     this.awareness.setLocalStateField('selection', {
       anchor: Y.createRelativePositionFromTypeIndex(this.ytext, isRtl ? endOffset : startOffset),
@@ -285,32 +292,63 @@ export class MonacoYjsBinding {
 
     this._applyingLocal = true;
     try {
-      // Apply right-to-left by rangeOffset so earlier offsets remain valid
-      const sortedChanges = [...event.changes].sort((a, b) => b.rangeOffset - a.rangeOffset);
+      // Avoid allocating/sorting array on single-change keystrokes (99% of edits)
+      const changes =
+        event.changes.length <= 1
+          ? event.changes
+          : [...event.changes].sort((a, b) => b.rangeOffset - a.rangeOffset);
+
+      let hasCarriageReturn = false;
       this.doc.transact(() => {
-        for (const change of sortedChanges) {
+        for (const change of changes) {
           if (change.rangeLength > 0) {
             this.ytext.delete(change.rangeOffset, change.rangeLength);
           }
           if (change.text.length > 0) {
-            this.ytext.insert(change.rangeOffset, normalizeLineEndings(change.text));
+            if (change.text.includes('\r')) {
+              hasCarriageReturn = true;
+              this.ytext.insert(change.rangeOffset, normalizeLineEndings(change.text));
+            } else {
+              this.ytext.insert(change.rangeOffset, change.text);
+            }
           }
         }
       }, this);
 
-      // Guarantee local model stays LF-normalized and identical to Y.Text
-      const expectedText = normalizeLineEndings(this.ytext.toString());
-      if (this.monacoModel.getValue() !== expectedText) {
-        this._applyingRemote = true;
-        try {
-          this._enforceLF();
-          this._reconcileModel(expectedText);
-        } finally {
-          this._applyingRemote = false;
+      // O(1) length check on hot path; full string reconciliation only if CR or length drift occurs
+      if (hasCarriageReturn || this.monacoModel.getValueLength() !== this.ytext.length) {
+        const expectedText = normalizeLineEndings(this.ytext.toString());
+        if (this.monacoModel.getValue() !== expectedText) {
+          this._applyingRemote = true;
+          try {
+            this._enforceLF();
+            this._reconcileModel(expectedText);
+          } finally {
+            this._applyingRemote = false;
+          }
         }
       }
     } finally {
       this._applyingLocal = false;
+    }
+  };
+
+  private _onAwarenessChange = ({
+    added,
+    updated,
+    removed,
+  }: {
+    added: number[];
+    updated: number[];
+    removed: number[];
+  }) => {
+    const myId = this.doc.clientID;
+    const hasRemoteChange =
+      added.some((id) => id !== myId) ||
+      updated.some((id) => id !== myId) ||
+      removed.some((id) => id !== myId);
+    if (hasRemoteChange) {
+      this._rerenderDecorations();
     }
   };
 
@@ -398,7 +436,7 @@ export class MonacoYjsBinding {
     this.undoManager.destroy();
 
     if (this.awareness) {
-      this.awareness.off('change', this._rerenderDecorations);
+      this.awareness.off('change', this._onAwarenessChange);
       this.awareness.setLocalStateField('selection', null);
     }
 

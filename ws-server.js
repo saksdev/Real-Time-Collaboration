@@ -52,6 +52,9 @@ server.on('upgrade', (request, socket, head) => {
     : reqPath.replace(/^\//, '');
   const docName = sanitizeDocName(normalized);
 
+  if (typeof socket.setNoDelay === 'function') {
+    socket.setNoDelay(true);
+  }
   wss.handleUpgrade(request, socket, head, (ws) => {
     ws.on('error', () => {});
     setupWSConnection(ws, request, { docName, gc: true });

@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import { ChevronDown, Eraser, Play, Terminal } from 'lucide-react';
 
 interface ConsoleDrawerProps {
@@ -15,7 +16,7 @@ interface ConsoleDrawerProps {
   onClose: () => void;
 }
 
-export function ConsoleDrawer({
+export const ConsoleDrawer = memo(function ConsoleDrawer({
   theme,
   language,
   isRunning,
@@ -114,4 +115,4 @@ export function ConsoleDrawer({
       </div>
     </div>
   );
-}
+});

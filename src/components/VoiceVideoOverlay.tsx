@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Video, VideoOff, PhoneOff } from 'lucide-react';
 
 export interface RemotePeerMedia {
@@ -133,7 +133,7 @@ interface VoiceVideoOverlayProps {
   onEndCall: () => void;
 }
 
-export function VoiceVideoOverlay({
+export const VoiceVideoOverlay = memo(function VoiceVideoOverlay({
   displayName,
   isMicActive,
   isVideoActive,
@@ -250,4 +250,4 @@ export function VoiceVideoOverlay({
       </div>
     </>
   );
-}
+});

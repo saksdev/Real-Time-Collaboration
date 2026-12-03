@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import MonacoEditor, { Monaco } from '@monaco-editor/react';
 import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
@@ -40,6 +40,7 @@ import {
 import { VoiceVideoOverlay, type RemotePeerMedia } from '@/components/VoiceVideoOverlay';
 import { CollabSidebar, type ActivePeerInfo, type ChatMessage } from '@/components/CollabSidebar';
 import { ConsoleDrawer } from '@/components/ConsoleDrawer';
+import { EditorStatusFooter } from '@/components/EditorStatusFooter';
 
 const LANGUAGES = [
   { value: 'javascript', label: 'JavaScript' },
@@ -142,6 +143,7 @@ function EditorInner({
   const monacoRef = useRef<Monaco | null>(null);
   const bindingRef = useRef<MonacoYjsBinding | null>(null);
   const styleCacheRef = useRef<Map<number, string>>(new Map());
+  const lastPeerSignatureRef = useRef('');
 
   // Monaco IDE Settings & Real-Time Language Sync
   const [language, setLanguage] = useState('javascript');
@@ -167,10 +169,8 @@ function EditorInner({
   const pendingIceRef = useRef<Map<number, RTCIceCandidateInit[]>>(new Map());
   const processedSignalsRef = useRef<Set<string>>(new Set());
 
-  // Editor stats & position
+  // Editor instance ref/state (cursor & line/char stats isolated in EditorStatusFooter)
   const [editorInstance, setEditorInstance] = useState<editor.IStandaloneCodeEditor | null>(null);
-  const [cursorPos, setCursorPos] = useState({ line: 1, column: 1 });
-  const [stats, setStats] = useState({ lines: 1, chars: 0 });
 
   // P2P Chat States
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -350,7 +350,7 @@ function EditorInner({
   }, [editorInstance, language, ydoc]);
 
   // Voice Mic Toggle Handler
-  const toggleVoiceMic = async () => {
+  const toggleVoiceMic = useCallback(async () => {
     if (isMicActive) {
       if (localStream) {
         localStream.getAudioTracks().forEach((t) => t.stop());
@@ -383,10 +383,10 @@ function EditorInner({
     } catch {
       setToast({ message: 'Microphone access denied or unavailable', kind: 'info' });
     }
-  };
+  }, [isMicActive, localStream]);
 
   // Video Camera Toggle Handler
-  const toggleVideoCamera = async () => {
+  const toggleVideoCamera = useCallback(async () => {
     if (isVideoActive) {
       if (localStream) {
         localStream.getVideoTracks().forEach((t) => t.stop());
@@ -413,10 +413,10 @@ function EditorInner({
     } catch {
       setToast({ message: 'Camera access denied or unavailable', kind: 'info' });
     }
-  };
+  }, [isVideoActive, localStream]);
 
   // Disconnect All Media
-  const handleEndCall = () => {
+  const handleEndCall = useCallback(() => {
     if (localStream) {
       localStream.getTracks().forEach((t) => t.stop());
       setLocalStream(null);
@@ -424,7 +424,7 @@ function EditorInner({
     setIsMicActive(false);
     setIsVideoActive(false);
     setToast({ message: 'Disconnected Voice & Camera', kind: 'info' });
-  };
+  }, [localStream]);
 
   // Multi-Peer WebRTC Voice & Video Mesh Signaling
   useEffect(() => {
@@ -718,24 +718,27 @@ function EditorInner({
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const handleSendChatMessage = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = newMessageText.trim().slice(0, MAX_CHAT_MESSAGE_LENGTH);
-    if (!trimmed) return;
+  const handleSendChatMessage = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      const trimmed = newMessageText.trim().slice(0, MAX_CHAT_MESSAGE_LENGTH);
+      if (!trimmed) return;
 
-    const chatArray = ydoc.getArray<ChatMessage>('chat-messages');
-    chatArray.push([
-      {
-        senderId: provider.awareness.clientID,
-        sender: safeDisplayName,
-        color: safeColor,
-        text: trimmed,
-        timestamp: Date.now(),
-      },
-    ]);
+      const chatArray = ydoc.getArray<ChatMessage>('chat-messages');
+      chatArray.push([
+        {
+          senderId: provider.awareness.clientID,
+          sender: safeDisplayName,
+          color: safeColor,
+          text: trimmed,
+          timestamp: Date.now(),
+        },
+      ]);
 
-    setNewMessageText('');
-  };
+      setNewMessageText('');
+    },
+    [newMessageText, ydoc, provider.awareness.clientID, safeDisplayName, safeColor]
+  );
 
   // Advanced Connection, Peer Roster, and Stale WebRTC Peer Cleanup
   useEffect(() => {
@@ -770,7 +773,6 @@ function EditorInner({
     const handlePeers = () => {
       const states = provider.awareness.getStates() as Map<number, AwarenessPeerState>;
       const myClientId = provider.awareness.clientID;
-      setPeerCount(states.size);
 
       const roster: ActivePeerInfo[] = [];
       states.forEach((state, clientId) => {
@@ -785,7 +787,14 @@ function EditorInner({
       roster.sort((a, b) =>
         a.isLocal === b.isLocal ? a.name.localeCompare(b.name) : a.isLocal ? -1 : 1
       );
-      setActivePeers(roster);
+
+      // Skip state updates when only cursor positions changed
+      const signature = roster.map((p) => `${p.clientId}:${p.name}:${p.color}`).join('|');
+      if (signature !== lastPeerSignatureRef.current) {
+        lastPeerSignatureRef.current = signature;
+        setPeerCount(roster.length);
+        setActivePeers(roster);
+      }
 
       // Clean up disconnected WebRTC peers
       peerConnectionsRef.current.forEach((pc, peerId) => {
@@ -895,33 +904,9 @@ function EditorInner({
     );
     bindingRef.current = binding;
 
-    const updateStats = () => {
-      const currentModel = editorInstance.getModel();
-      if (currentModel) {
-        const val = currentModel.getValue();
-        setStats({
-          lines: currentModel.getLineCount(),
-          chars: val.length,
-        });
-      }
-    };
-
-    updateStats();
-    const contentDisposable = editorInstance.onDidChangeModelContent(updateStats);
-    const cursorDisposable = editorInstance.onDidChangeCursorPosition(
-      (e: editor.ICursorPositionChangedEvent) => {
-        setCursorPos({
-          line: e.position.lineNumber,
-          column: e.position.column,
-        });
-      }
-    );
-
     return () => {
       binding.destroy();
       bindingRef.current = null;
-      contentDisposable.dispose();
-      cursorDisposable.dispose();
     };
   }, [editorInstance, ydoc, provider.awareness]);
 
@@ -987,7 +972,7 @@ function EditorInner({
     }
   };
 
-  const handleEditorDidMount = (editor: editor.IStandaloneCodeEditor, monaco: Monaco) => {
+  const handleEditorDidMount = useCallback((editor: editor.IStandaloneCodeEditor, monaco: Monaco) => {
     monacoRef.current = monaco;
     setEditorInstance(editor);
 
@@ -1008,7 +993,39 @@ function EditorInner({
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyZ, () => {
       bindingRef.current?.redo();
     });
-  };
+  }, []);
+
+  const monacoOptions = useMemo<editor.IStandaloneEditorConstructionOptions>(
+    () => ({
+      fontSize,
+      tabSize: 2,
+      insertSpaces: true,
+      detectIndentation: false,
+      minimap: { enabled: false },
+      automaticLayout: true,
+      fixedOverflowWidgets: true,
+      scrollBeyondLastLine: false,
+      smoothScrolling: true,
+      wordWrap: 'on',
+      renderWhitespace: 'selection',
+      lineNumbersMinChars: 3,
+      cursorBlinking: 'smooth',
+      cursorSmoothCaretAnimation: 'on',
+      padding: { top: 24, bottom: 76 },
+      fontFamily:
+        'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+      quickSuggestions: suggestionsEnabled,
+      suggestOnTriggerCharacters: suggestionsEnabled,
+      parameterHints: { enabled: suggestionsEnabled },
+      tabCompletion: suggestionsEnabled ? 'on' : 'off',
+      snippetSuggestions: suggestionsEnabled ? 'inline' : 'none',
+    }),
+    [fontSize, suggestionsEnabled]
+  );
+
+  const handleClearConsoleOutput = useCallback(() => setConsoleOutput(''), []);
+  const handleCloseConsole = useCallback(() => setShowConsole(false), []);
+  const handleCloseChat = useCallback(() => setShowPeerList(false), []);
 
   const normalizedRoomBadge = normalizeRoomId(roomId) || roomId.toUpperCase();
 
@@ -1565,30 +1582,7 @@ function EditorInner({
               language={language}
               theme={theme === 'dark' ? 'vs-dark' : 'light'}
               onMount={handleEditorDidMount}
-              options={{
-                fontSize: fontSize,
-                tabSize: 2,
-                insertSpaces: true,
-                detectIndentation: false,
-                minimap: { enabled: false },
-                automaticLayout: true,
-                fixedOverflowWidgets: true,
-                scrollBeyondLastLine: false,
-                smoothScrolling: true,
-                wordWrap: 'on',
-                renderWhitespace: 'selection',
-                lineNumbersMinChars: 3,
-                cursorBlinking: 'smooth',
-                cursorSmoothCaretAnimation: 'on',
-                padding: { top: 24, bottom: 76 },
-                fontFamily:
-                  'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                quickSuggestions: suggestionsEnabled,
-                suggestOnTriggerCharacters: suggestionsEnabled,
-                parameterHints: { enabled: suggestionsEnabled },
-                tabCompletion: suggestionsEnabled ? 'on' : 'off',
-                snippetSuggestions: suggestionsEnabled ? 'inline' : 'none',
-              }}
+              options={monacoOptions}
               loading={
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-inherit">
                   <div className="w-10 h-10 border-2 border-indigo-500/20 border-t-indigo-500 rounded-full animate-spin"></div>
@@ -1734,8 +1728,8 @@ function EditorInner({
               htmlPreviewContent={htmlPreviewContent}
               onTabChange={setConsoleTab}
               onRunCode={handleRunCode}
-              onClearOutput={() => setConsoleOutput('')}
-              onClose={() => setShowConsole(false)}
+              onClearOutput={handleClearConsoleOutput}
+              onClose={handleCloseConsole}
             />
           )}
         </div>
@@ -1743,7 +1737,7 @@ function EditorInner({
         {showPeerList && (
           <CollabSidebar
             theme={theme}
-            onClose={() => setShowPeerList(false)}
+            onClose={handleCloseChat}
             peerCount={peerCount}
             chatMessages={chatMessages}
             newMessageText={newMessageText}
@@ -1755,39 +1749,13 @@ function EditorInner({
         )}
       </main>
 
-      {/* FOOTER / STATUS BAR */}
-      <footer
-        className={`px-3 sm:px-6 py-1.5 sm:py-2 flex items-center justify-between text-[11px] font-mono border-t ${
-          theme === 'light'
-            ? 'bg-slate-100 border-slate-200 text-slate-500'
-            : 'bg-[#08090d] border-white/5 text-slate-400'
-        } select-none shrink-0`}
-      >
-        <div className="flex items-center gap-2 sm:gap-4">
-          <div className="flex items-center gap-1">
-            <span className="font-semibold text-slate-500">Pos:</span>
-            <span>
-              Ln {cursorPos.line}, Col {cursorPos.column}
-            </span>
-          </div>
-          <div className="hidden sm:flex items-center gap-4">
-            <div className="w-px h-3 bg-slate-400/20"></div>
-            <div>{stats.lines} lines</div>
-            <div className="w-px h-3 bg-slate-400/20"></div>
-            <div>{stats.chars} chars</div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <span className="hidden md:inline text-[10px] text-slate-500 uppercase tracking-wider">
-            LF • 2 Spaces • {language}
-          </span>
-          <div className="flex items-center gap-1.5">
-            <div className={`w-1.5 h-1.5 rounded-full ${statusDisplay.color}`}></div>
-            <span className="uppercase text-[9px] font-bold tracking-widest">{statusDisplay.label}</span>
-          </div>
-        </div>
-      </footer>
+      <EditorStatusFooter
+        editorInstance={editorInstance}
+        theme={theme}
+        language={language}
+        statusLabel={statusDisplay.label}
+        statusColorClass={statusDisplay.color}
+      />
 
       {/* Toast Overlay */}
       {toast && (
