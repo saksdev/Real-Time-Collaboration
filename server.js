@@ -3,14 +3,7 @@ const os = require('os');
 const next = require('next');
 const { setupWSConnection, docs } = require('y-websocket/bin/utils');
 
-let WebSocketServer;
-try {
-  const ws = require('ws');
-  WebSocketServer = ws.WebSocketServer || ws.Server;
-} catch {
-  const ws = require('y-websocket/node_modules/ws');
-  WebSocketServer = ws.WebSocketServer || ws.Server;
-}
+const { WebSocketServer } = require('ws');
 
 const isProd = process.argv.includes('--prod') || (!process.argv.includes('--dev') && process.env.NODE_ENV === 'production');
 const dev = !isProd;

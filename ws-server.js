@@ -1,14 +1,7 @@
 const http = require('http');
 const { setupWSConnection, docs } = require('y-websocket/bin/utils');
 
-let WebSocketServer;
-try {
-  const ws = require('ws');
-  WebSocketServer = ws.WebSocketServer || ws.Server;
-} catch {
-  const ws = require('y-websocket/node_modules/ws');
-  WebSocketServer = ws.WebSocketServer || ws.Server;
-}
+const { WebSocketServer } = require('ws');
 
 const port = parseInt(process.env.PORT || '1234', 10);
 const host = process.env.HOST || '0.0.0.0';

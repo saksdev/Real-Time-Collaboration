@@ -212,6 +212,10 @@ test('MonacoYjsBinding enforces LF, normalizes CRLF, and converges across peers'
 
   bindingA.destroy();
   bindingB.destroy();
+  awarenessA.destroy();
+  awarenessB.destroy();
+  docA.destroy();
+  docB.destroy();
 
   assert.deepEqual(harnessA.listenerCounts(), { content: 0, options: 0, dispose: 0, cursor: 0 });
   assert.deepEqual(harnessB.listenerCounts(), { content: 0, options: 0, dispose: 0, cursor: 0 });
@@ -258,4 +262,6 @@ test('MonacoYjsBinding self-heals model drift and isolates per-user undo', () =>
 
   bindingA.destroy();
   bindingB.destroy();
+  docA.destroy();
+  docB.destroy();
 });
