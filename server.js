@@ -7,10 +7,11 @@ const { WebSocketServer } = require('ws');
 
 const isProd = process.argv.includes('--prod') || (!process.argv.includes('--dev') && process.env.NODE_ENV === 'production');
 const dev = !isProd;
-const hostname = process.env.HOSTNAME || '0.0.0.0';
+// Never read process.env.HOSTNAME: Docker/Render sets HOSTNAME to the container pod ID.
+const bindHost = process.env.BIND_HOST || '0.0.0.0';
 const port = parseInt(process.env.PORT || '3000', 10);
 
-const app = next({ dev, hostname, port });
+const app = next({ dev, hostname: bindHost, port });
 const handle = app.getRequestHandler();
 
 function getLanAddresses() {
@@ -37,7 +38,15 @@ function sanitizeDocName(raw) {
 
 app.prepare().then(() => {
   const nextUpgradeHandler = app.getUpgradeHandler();
-  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_WS_PAYLOAD_BYTES,
+    perMessageDeflate: false,
+  });
+
+  wss.on('error', (err) => {
+    console.error('[DocSync PRO] WebSocketServer error:', err);
+  });
 
   const server = http.createServer((req, res) => {
     const reqPath = (req.url || '/').split('?')[0];
@@ -59,6 +68,10 @@ app.prepare().then(() => {
     handle(req, res);
   });
 
+  // Keep-alive timeouts aligned for cloud reverse proxies (Render / Cloudflare / ALB)
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
+
   server.on('upgrade', (request, socket, head) => {
     const reqPath = (request.url || '/').split('?')[0];
 
@@ -67,6 +80,7 @@ app.prepare().then(() => {
       const docName = sanitizeDocName(rawRoom);
 
       wss.handleUpgrade(request, socket, head, (ws) => {
+        ws.on('error', () => {});
         setupWSConnection(ws, request, { docName, gc: true });
       });
       return;
@@ -76,10 +90,11 @@ app.prepare().then(() => {
     nextUpgradeHandler(request, socket, head);
   });
 
-  server.listen(port, hostname, () => {
+  server.listen(port, bindHost, () => {
     const lanIps = getLanAddresses();
     console.log('');
     console.log(`\x1b[36m[DocSync PRO]\x1b[0m Unified Server (${dev ? 'development' : 'production'})`);
+    console.log(`  Bind:       ${bindHost}:${port}`);
     console.log(`  Local:      http://localhost:${port}`);
     for (const ip of lanIps) {
       console.log(`  Network:    http://${ip}:${port}`);

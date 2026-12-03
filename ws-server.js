@@ -31,7 +31,18 @@ const server = http.createServer((req, res) => {
   );
 });
 
-const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
+const wss = new WebSocketServer({
+  noServer: true,
+  maxPayload: MAX_WS_PAYLOAD_BYTES,
+  perMessageDeflate: false,
+});
+
+wss.on('error', (err) => {
+  console.error('[DocSync Signal Server] WebSocketServer error:', err);
+});
+
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
 
 server.on('upgrade', (request, socket, head) => {
   const reqPath = (request.url || '/').split('?')[0];
@@ -42,6 +53,7 @@ server.on('upgrade', (request, socket, head) => {
   const docName = sanitizeDocName(normalized);
 
   wss.handleUpgrade(request, socket, head, (ws) => {
+    ws.on('error', () => {});
     setupWSConnection(ws, request, { docName, gc: true });
   });
 });

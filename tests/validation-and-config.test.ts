@@ -7,7 +7,7 @@ import {
   sanitizeHexColor,
 } from '../src/lib/validation.ts';
 import { stripBasicTypeScriptTypes } from '../src/lib/code-runner.ts';
-import { getCollabWebSocketUrl } from '../src/lib/collab-config.ts';
+import { getCollabConfigWarning, getCollabWebSocketUrl } from '../src/lib/collab-config.ts';
 
 test('normalizeRoomId strips unsafe characters and uppercases', () => {
   assert.equal(normalizeRoomId('  alpha-1_beta  '), 'ALPHA-1_BETA');
@@ -50,17 +50,25 @@ test('getCollabWebSocketUrl resolves env override and window origins', () => {
   const prevWindow = (globalThis as { window?: unknown }).window;
 
   try {
-    process.env.NEXT_PUBLIC_WS_URL = 'wss://docsync-ws.onrender.com///';
+    process.env.NEXT_PUBLIC_WS_URL = 'https://docsync-ws.onrender.com///';
     assert.equal(getCollabWebSocketUrl(), 'wss://docsync-ws.onrender.com');
+    assert.equal(getCollabConfigWarning(), null);
 
     delete process.env.NEXT_PUBLIC_WS_URL;
     (globalThis as { window?: unknown }).window = {
-      location: { protocol: 'https:', host: 'app.example.com' },
+      location: { protocol: 'https:', host: 'app.vercel.app', hostname: 'app.vercel.app' },
     };
-    assert.equal(getCollabWebSocketUrl(), 'wss://app.example.com/ws');
+    assert.equal(getCollabWebSocketUrl(), 'wss://app.vercel.app/ws');
+    assert.equal(typeof getCollabConfigWarning(), 'string');
 
     (globalThis as { window?: unknown }).window = {
-      location: { protocol: 'http:', host: '10.125.225.85:3000' },
+      location: { protocol: 'https:', host: 'app.onrender.com', hostname: 'app.onrender.com' },
+    };
+    assert.equal(getCollabWebSocketUrl(), 'wss://app.onrender.com/ws');
+    assert.equal(getCollabConfigWarning(), null);
+
+    (globalThis as { window?: unknown }).window = {
+      location: { protocol: 'http:', host: '10.125.225.85:3000', hostname: '10.125.225.85' },
     };
     assert.equal(getCollabWebSocketUrl(), 'ws://10.125.225.85:3000/ws');
   } finally {

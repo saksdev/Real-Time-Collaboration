@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import type { editor } from 'monaco-editor';
 import { MonacoYjsBinding } from '@/lib/monaco-yjs-binding';
-import { getCollabWebSocketUrl } from '@/lib/collab-config';
+import { getCollabConfigWarning, getCollabWebSocketUrl } from '@/lib/collab-config';
 import { copyTextSafe } from '@/lib/clipboard';
 import { executeJavaScriptInSandbox } from '@/lib/code-runner';
 import {
@@ -641,7 +641,19 @@ function EditorInner({
     if (!provider) return;
 
     const handleSync = (synced: boolean) => {
-      if (synced) setStatus('synced');
+      if (synced) {
+        setStatus('synced');
+      } else {
+        setStatus(provider.wsconnected ? 'connected' : 'connecting');
+      }
+    };
+
+    const handleConnectionError = () => {
+      const configWarning = getCollabConfigWarning();
+      setToast({
+        message: configWarning || 'Sync server connection retrying...',
+        kind: 'info',
+      });
     };
 
     const handleStatus = (event: { status: 'connected' | 'connecting' | 'disconnected' }) => {
@@ -691,6 +703,7 @@ function EditorInner({
 
     provider.on('sync', handleSync);
     provider.on('status', handleStatus);
+    provider.on('connection-error', handleConnectionError);
     provider.awareness.on('change', handlePeers);
 
     if (provider.synced) setStatus('synced');
@@ -699,6 +712,7 @@ function EditorInner({
     return () => {
       provider.off('sync', handleSync);
       provider.off('status', handleStatus);
+      provider.off('connection-error', handleConnectionError);
       provider.awareness.off('change', handlePeers);
     };
   }, [provider]);
